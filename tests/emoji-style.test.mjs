@@ -1,20 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyEmojiStyle, formatCaptionOptions, isEmojiStyle, emojiInstruction } from "../utils/emoji-style.ts";
+import { applyEmojiStyle, formatCaptionOptions, isEmojiStyle, emojiInstruction, responseSchema } from "../utils/emoji-style.ts";
 import { captionSummary } from "../utils/caption-prompt.ts";
 
-test("Auto never decorates plain wording", () => {
-  const plain = ["no plans today", "out of the office", "a quiet morning"];
-  assert.deepEqual(formatCaptionOptions(plain, "Auto"), plain);
-  assert.match(emojiInstruction("Auto"), /All three can be plain text/);
+test("the final response needs an emoji even when every caption is plain", () => {
+  const schema = responseSchema(true);
+  assert.deepEqual(schema.required, ["captions", "emoji"]);
+  assert.equal(schema.properties.captions.minItems, 3);
+  assert.equal(schema.properties.captions.maxItems, 3);
+  assert.equal(responseSchema(false).type, "ARRAY");
+  assert.match(emojiInstruction("Auto"), /first/);
+  const plain = ["blue hour on campus", "a long walk home", "one last study break"];
+  for (const symbol of schema.properties.emoji.enum) {
+    assert.equal([...new Intl.Segmenter().segment(symbol)].length, 1);
+    assert.deepEqual(formatCaptionOptions(plain, "Auto", symbol), [plain[0] + " " + symbol, ...plain.slice(1)]);
+    assert.deepEqual(formatCaptionOptions(plain, "None", symbol), plain);
+  }
 });
-test("Auto respects the chosen placement and keeps only one relevant emoji per option", () => {
+test("one matched emoji survives even if the writer also added its own", () => {
+  const lines = ["campus after dark 💫", "an all nighter 🤍", "the last train 🚊"];
+  assert.deepEqual(formatCaptionOptions(lines, "Auto", "🌙"),
+    ["campus after dark 🌙", "an all nighter", "the last train"]);
+});
+test("legacy inline emoji keep their placement and the paired caption appears first", () => {
   assert.deepEqual(formatCaptionOptions(["late again", "a little ☕️ break", "weekend 👩🏽‍💻✨"], "Auto"),
-    ["late again", "a little ☕️ break", "weekend 👩🏽‍💻"]);
-});
-test("always leaves a plain option even when all suggestions came with emojis", () => {
-  const options = formatCaptionOptions(["cheers ☕️", "window seat 🤍", "early morning 🌅"], "Auto");
-  assert.deepEqual(options, ["cheers", "window seat 🤍", "early morning 🌅"]);
+    ["a little ☕️ break", "late again", "weekend"]);
+  assert.deepEqual(formatCaptionOptions(["one", "working 👩🏽‍💻✨", "three"], "Auto", "extra text"),
+    ["working 👩🏽‍💻", "one", "three"]);
 });
 test("None strips emoji clusters while keeping punctuation and digits", () => {
   assert.equal(applyEmojiStyle("© 2026, flight #2 ✈ ☀ ☺", "None"), "© 2026, flight #2");

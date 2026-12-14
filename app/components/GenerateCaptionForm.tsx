@@ -156,13 +156,13 @@ export default function GenerateCaptionForm({ userId, handle, avatarUrl }: { use
         {emojiStyles.map(style => (
           <button key={style} type="button" className={style === emojiStyle ? "chip selected" : "chip"}
             aria-pressed={style === emojiStyle} onClick={() => setEmojiStyle(style)}>
-            {style === "Auto" ? "When it fits" : "No emojis"}
+            {style === "Auto" ? "One with an emoji" : "No emojis"}
           </button>
         ))}
       </div>
       <p className="small-note" aria-live="polite">
-        {emojiStyle === "Auto" ? "Only where it feels natural. You’ll always get a plain text option."
-          : "Keep all three suggestions emoji-free."}
+        {emojiStyle === "Auto" ? "One caption gets a matching emoji. The other two stay plain."
+          : "All three captions will be plain text."}
       </p>
       <label className="field-label" htmlFor="context">A little context <span>(optional)</span></label>
       <textarea id="context" maxLength={500} rows={2} value={context} onChange={e => setContext(e.target.value)} placeholder="A weekend of coffee, friends, and little moments. Casual, no hashtags." />

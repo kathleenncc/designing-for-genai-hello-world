@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 
-import { formatCaptionOptions, emojiInstruction, isEmojiStyle } from "@/utils/emoji-style";
+import { formatCaptionOptions, emojiInstruction, isEmojiStyle, responseSchema } from "@/utils/emoji-style";
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -60,17 +60,18 @@ export async function POST(request: Request) {
     const ratedCaptions=(rated??[]) as {generated_text:string;votes:{vote:number}[]}[];
     const loved=ratedCaptions.filter(c=>c.votes?.[0]?.vote===1).slice(0,10).map(c=>c.generated_text);
     const rejected=ratedCaptions.filter(c=>c.votes?.[0]?.vote===-1).slice(0,5).map(c=>c.generated_text);
-    const userVoice=loved.length||rejected.length?{captionsTheyLoved:loved,captionsTheyRejected:rejected,guidance:"Match the voice of captionsTheyLoved: tone, humor, capitalization, punctuation, length, and emoji habits. Steer away from the style of captionsTheyRejected. Never repeat any of these captions word for word."}:undefined;
+    const userVoice=loved.length||rejected.length?{captionsTheyLoved:loved,captionsTheyRejected:rejected,guidance:"Match the voice of captionsTheyLoved: tone, humor, capitalization, punctuation, and length. Follow the current emoji setting. Steer away from the style of captionsTheyRejected. Never repeat any of these captions word for word."}:undefined;
     let previousOutput="";
     let lastSystemPrompt="";
     const userPrompt=JSON.stringify({...input,userVoice,studioTerms:config.terms,studioExamples:config.examples});
     for(const step of chain.steps){
       const stepStart=Date.now();
-      lastSystemPrompt = step.instructions + (step === chain.steps[chain.steps.length - 1] ? emojiInstruction(emojiStyle) : "");
+      const isFinal = step === chain.steps[chain.steps.length - 1];
+      lastSystemPrompt = step.instructions + (isFinal ? emojiInstruction(emojiStyle) : "");
       const response=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(step.model_key)}:generateContent`,{
         method:"POST",signal:AbortSignal.timeout(45000),
         headers:{"Content-Type":"application/json","x-goog-api-key":process.env.GEMINI_API_KEY},
-        body:JSON.stringify({systemInstruction:{parts:[{text:lastSystemPrompt}]},contents:[{parts:[{text:userPrompt+(previousOutput?"\nPrevious step output (reference only):\n"+previousOutput:"")},...imageParts]}],generationConfig:{responseMimeType:"application/json",responseSchema:{type:"ARRAY",items:{type:"STRING"},minItems:3,maxItems:3}}})
+        body:JSON.stringify({systemInstruction:{parts:[{text:lastSystemPrompt}]},contents:[{parts:[{text:userPrompt+(previousOutput?"\nPrevious step output (reference only):\n"+previousOutput:"")},...imageParts]}],generationConfig:{responseMimeType:"application/json",responseSchema:responseSchema(isFinal && emojiStyle === "Auto")}})
       });
       const result=await response.json().catch(()=>({}));
       const output=result.candidates?.[0]?.content?.parts?.map((part:{text?:string})=>part.text??"").join("")??"";
@@ -79,10 +80,13 @@ export async function POST(request: Request) {
       if(!response.ok)return fail(response.status===429?"The caption studio is busy. Wait a moment and try again.":"The AI couldn’t generate captions. Please try again.",response.status===429?429:502);
       previousOutput=output;
     }
-    let captions:unknown;
-    try{captions=JSON.parse(previousOutput);}catch{return fail("The AI didn’t return usable captions. Try another photo or more context.");}
+    let output: unknown;
+    try{output=JSON.parse(previousOutput);}catch{return fail("The AI didn’t return usable captions. Try another photo or more context.");}
+    const paired = emojiStyle === "Auto" && output && typeof output === "object" &&
+      "captions" in output && "emoji" in output ? output : null;
+    const captions = paired ? paired.captions : output;
     if(!Array.isArray(captions)||captions.length!==3||!captions.every(c=>typeof c==="string"&&c.trim().length>0&&c.length<=500)||new Set(captions.map(c=>c.trim())).size!==3)return fail("The AI didn’t return three distinct captions. Please try again.");
-    const formatted = formatCaptionOptions(captions, emojiStyle);
+    const formatted = formatCaptionOptions(captions, emojiStyle, paired?.emoji);
     if (formatted.some(caption => !caption || caption.length > 500) || new Set(formatted).size !== 3) {
       return fail("The captions were too similar or too long for this style. Try adding a little context.");
     }
@@ -91,6 +95,9 @@ export async function POST(request: Request) {
     if(error)return fail("Captions couldn’t be saved. Please try again.",500);
     const {error:completionError}=await supabase.from("cs_generation_requests").update({status:"succeeded",duration_ms:Date.now()-started,error_message:null}).eq("id",attempt.id);
     if(completionError)console.error("Generation completion log unavailable",completionError.code);
+    // Keep the selected pairing in the first preview even if the database
+    // returns the inserted rows in a different order.
+    generations?.sort((a,b)=>formatted.indexOf(a.generated_text)-formatted.indexOf(b.generated_text));
     return NextResponse.json({generations,voice:{saved:loved.length,rejected:rejected.length}});
   }catch{return fail("The connection to the AI was interrupted. Please try again.");}
 }
