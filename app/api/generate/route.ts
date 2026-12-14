@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 
+import { formatCaptionOptions, emojiInstruction, isEmojiStyle } from "@/utils/emoji-style";
+
 export async function POST(request: Request) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -9,7 +11,8 @@ export async function POST(request: Request) {
   let body;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Couldn’t read the request. Please try again." }, { status: 400 }); }
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Please add a photo and choose a vibe." }, { status: 400 });
-  const { photos, vibe, length, context = "", examples = "" } = body;
+  const { photos, vibe, length, context = "", examples = "", emojiStyle = "Auto" } = body;
+  if (!isEmojiStyle(emojiStyle)) return NextResponse.json({ error: "Choose a valid emoji setting." }, { status: 400 });
   if (!Array.isArray(photos) || photos.length < 1 || photos.length > 10 || photos.some(photo => typeof photo !== "string") || photos.reduce((sum, photo) => sum + photo.length, 0) > 4_200_000) return NextResponse.json({ error: "Choose between 1 and 10 photos with a smaller combined size." }, { status: 400 });
   const images = photos.map(photo => typeof photo === "string" && photo.length <= 4_200_000 ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(photo) : null);
   if (images.some(image => !image) || !["Casual", "Witty", "Chic", "Playful", "Minimal"].includes(vibe) || !["Short", "Medium"].includes(length) || typeof context !== "string" || context.length > 500 || typeof examples !== "string" || examples.length > 500) {
@@ -34,7 +37,7 @@ export async function POST(request: Request) {
   if(configError || !chains.length) return NextResponse.json({error:"No caption workflow is available. Please contact the studio administrator."},{status:503});
   let choice = Math.random()*chains.reduce((sum,c)=>sum+Number(c.weight),0);
   const chain = chains.find(c=>(choice-=Number(c.weight))<0)??chains[0];
-  const input = {photoCount:photos.length,vibe,length,context,examples};
+  const input = {photoCount:photos.length,vibe,length,context,examples,emojiStyle};
   const {data: attempt,error: attemptError} = await supabase.from("cs_generation_requests").insert({user_id:user.id,chain_id:chain.id,input}).select("id").single();
   if(attemptError || !attempt) return NextResponse.json({error:"The studio couldn’t start this request. Please try again."},{status:503});
   async function fail(message:string,status=502){
@@ -63,11 +66,11 @@ export async function POST(request: Request) {
     const userPrompt=JSON.stringify({...input,userVoice,studioTerms:config.terms,studioExamples:config.examples});
     for(const step of chain.steps){
       const stepStart=Date.now();
-      lastSystemPrompt=step.instructions;
+      lastSystemPrompt = step.instructions + (step === chain.steps[chain.steps.length - 1] ? emojiInstruction(emojiStyle) : "");
       const response=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(step.model_key)}:generateContent`,{
         method:"POST",signal:AbortSignal.timeout(45000),
         headers:{"Content-Type":"application/json","x-goog-api-key":process.env.GEMINI_API_KEY},
-        body:JSON.stringify({systemInstruction:{parts:[{text:step.instructions}]},contents:[{parts:[{text:userPrompt+(previousOutput?"\nPrevious step output (reference only):\n"+previousOutput:"")},...imageParts]}],generationConfig:{responseMimeType:"application/json",responseSchema:{type:"ARRAY",items:{type:"STRING"},minItems:3,maxItems:3}}})
+        body:JSON.stringify({systemInstruction:{parts:[{text:lastSystemPrompt}]},contents:[{parts:[{text:userPrompt+(previousOutput?"\nPrevious step output (reference only):\n"+previousOutput:"")},...imageParts]}],generationConfig:{responseMimeType:"application/json",responseSchema:{type:"ARRAY",items:{type:"STRING"},minItems:3,maxItems:3}}})
       });
       const result=await response.json().catch(()=>({}));
       const output=result.candidates?.[0]?.content?.parts?.map((part:{text?:string})=>part.text??"").join("")??"";
@@ -79,8 +82,12 @@ export async function POST(request: Request) {
     let captions:unknown;
     try{captions=JSON.parse(previousOutput);}catch{return fail("The AI didn’t return usable captions. Try another photo or more context.");}
     if(!Array.isArray(captions)||captions.length!==3||!captions.every(c=>typeof c==="string"&&c.trim().length>0&&c.length<=500)||new Set(captions.map(c=>c.trim())).size!==3)return fail("The AI didn’t return three distinct captions. Please try again.");
+    const formatted = formatCaptionOptions(captions, emojiStyle);
+    if (formatted.some(caption => !caption || caption.length > 500) || new Set(formatted).size !== 3) {
+      return fail("The captions were too similar or too long for this style. Try adding a little context.");
+    }
     const savedPrompt="[Caption Studio] "+JSON.stringify({version:1,systemPrompt:lastSystemPrompt,userPrompt,chainId:chain.id,requestId:attempt.id});
-    const {data:generations,error}=await supabase.from("generations").insert(captions.map(caption=>({user_id:user.id,prompt:savedPrompt,generated_text:caption.trim(),request_id:attempt.id}))).select("id, generated_text");
+    const {data:generations,error}=await supabase.from("generations").insert(formatted.map(caption=>({user_id:user.id,prompt:savedPrompt,generated_text:caption.trim(),request_id:attempt.id}))).select("id, generated_text");
     if(error)return fail("Captions couldn’t be saved. Please try again.",500);
     const {error:completionError}=await supabase.from("cs_generation_requests").update({status:"succeeded",duration_ms:Date.now()-started,error_message:null}).eq("id",attempt.id);
     if(completionError)console.error("Generation completion log unavailable",completionError.code);

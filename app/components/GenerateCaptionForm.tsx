@@ -7,6 +7,8 @@ import VoteButtons from "./VoteButtons";
 import InstagramPreview from "./InstagramPreview";
 import { samplePhotos, sampleCaptions } from "@/utils/sample-post";
 
+import { applyEmojiStyle, emojiStyles, type EmojiStyle } from "@/utils/emoji-style";
+
 const vibes = ["Casual", "Witty", "Chic", "Playful", "Minimal"];
 export default function GenerateCaptionForm({ userId, handle, avatarUrl }: { userId: string; handle: string; avatarUrl?: string | null }) {
   const router = useRouter();
@@ -28,6 +30,7 @@ export default function GenerateCaptionForm({ userId, handle, avatarUrl }: { use
   }
   const [photos, setPhotos] = useState<{ id: string; name: string; data: string }[]>([]);
   const [vibe, setVibe] = useState("Casual");
+  const [emojiStyle, setEmojiStyle] = useState<EmojiStyle>("Auto");
   const [length, setLength] = useState("Short");
   const [context, setContext] = useState("");
   const [examples, setExamples] = useState("");
@@ -107,7 +110,7 @@ export default function GenerateCaptionForm({ userId, handle, avatarUrl }: { use
     setResults([]);
     setCopyMessage("");
     try {
-      const response = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos: photos.map(photo => photo.data), vibe, length, context, examples }) });
+      const response = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos: photos.map(photo => photo.data), vibe, length, context, examples, emojiStyle }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Couldn’t generate captions. Please try again.");
       setPreviewPhotos(photos.map(photo => photo.data));
@@ -148,6 +151,19 @@ export default function GenerateCaptionForm({ userId, handle, avatarUrl }: { use
       <div className="chips" role="group" aria-labelledby="vibe-label">{vibes.map(option => <button type="button" key={option} className={vibe === option ? "chip selected" : "chip"} aria-pressed={vibe === option} onClick={() => setVibe(option)}>{option}</button>)}</div>
       <label className="field-label" htmlFor="length">Length</label>
       <select id="length" value={length} onChange={e => setLength(e.target.value)}><option>Short</option><option>Medium</option></select>
+      <div className="field-label" id="emoji-label">Emojis</div>
+      <div className="chips" role="group" aria-labelledby="emoji-label">
+        {emojiStyles.map(style => (
+          <button key={style} type="button" className={style === emojiStyle ? "chip selected" : "chip"}
+            aria-pressed={style === emojiStyle} onClick={() => setEmojiStyle(style)}>
+            {style === "Auto" ? "When it fits" : "No emojis"}
+          </button>
+        ))}
+      </div>
+      <p className="small-note" aria-live="polite">
+        {emojiStyle === "Auto" ? "Only where it feels natural. You’ll always get a plain text option."
+          : "Keep all three suggestions emoji-free."}
+      </p>
       <label className="field-label" htmlFor="context">A little context <span>(optional)</span></label>
       <textarea id="context" maxLength={500} rows={2} value={context} onChange={e => setContext(e.target.value)} placeholder="A weekend of coffee, friends, and little moments. Casual, no hashtags." />
       <details><summary>Personal style</summary><label className="field-label" htmlFor="examples">Captions you’ve used or loved</label><textarea id="examples" maxLength={500} rows={2} value={examples} onChange={e => setExamples(e.target.value)} placeholder="a little bit of everything / life lately" /></details>
@@ -164,7 +180,7 @@ export default function GenerateCaptionForm({ userId, handle, avatarUrl }: { use
       <InstagramPreview photos={livePhotos} caption="Your caption will appear here." placeholder handle={handle} avatarUrl={avatarUrl} />
     </div> : <div className="sample-post">
       <p className="small-note">An example in a <em>{vibe.toLowerCase()}</em> tone. Add your photos and we’ll write three like this, just for you.</p>
-      <InstagramPreview photos={samplePhotos} caption={sampleCaptions[vibe] ?? sampleCaptions.Casual} handle={handle} avatarUrl={avatarUrl} />
+      <InstagramPreview photos={samplePhotos} caption={applyEmojiStyle(sampleCaptions[vibe] ?? sampleCaptions.Casual, emojiStyle)} handle={handle} avatarUrl={avatarUrl} />
       <p className="eyebrow sample-label">Example post · Try another tone to see it change</p>
     </div>)}
     {results.length > 0 && voice && <p className={voice.saved ? "voice-badge tuned" : "voice-badge"}>{voice.saved ? <>Tuned to your voice · learned from {voice.saved} saved caption{voice.saved === 1 ? "" : "s"}{voice.rejected ? ` and ${voice.rejected} you passed on` : ""}</> : <>Save the captions that sound like you, and your next ones will sound more like you.</>}</p>}
