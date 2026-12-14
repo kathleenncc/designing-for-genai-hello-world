@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/utils/supabase/client";
 
-export default function VoteButtons({ generationId, userId, initialVote = 0 }: { generationId: number; userId: string; initialVote?: number }) {
+export default function VoteButtons({ generationId, userId, initialVote = 0, onVote }: { generationId: number; userId: string; initialVote?: number; onVote?: (value: number) => void }) {
   const router = useRouter();
   const [selection, setSelection] = useState({ base: initialVote, value: initialVote });
   const selectedVote = selection.base === initialVote ? selection.value : initialVote;
@@ -19,6 +19,7 @@ export default function VoteButtons({ generationId, userId, initialVote = 0 }: {
         : await supabase.from("votes").upsert({ user_id: userId, generation_id: generationId, vote }, { onConflict: "user_id,generation_id" });
       if (error) throw error;
       setSelection({ base: initialVote, value: removing ? 0 : vote });
+      onVote?.(removing ? 0 : vote);
       setMessage(removing ? "Rating removed. Caption stays in your history." : vote === 1 ? "Saved to My favorites." : "Feedback saved. Caption stays in your history.");
       router.refresh();
     } catch { setMessage("Couldn’t save your vote. Try again."); }

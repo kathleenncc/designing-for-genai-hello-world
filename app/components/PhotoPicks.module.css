@@ -1,0 +1,10 @@
+.picks { margin: 18px 0 22px; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 9px; }
+.heading strong { font-weight: 500; font-size: 13px; }
+.heading button { padding: 8px 14px; }
+.list { display: grid; gap: 4px; max-height: 172px; overflow: auto; }
+.pick { display: flex; align-items: baseline; gap: 12px; width: 100%; min-width: 0; padding: 9px 12px; text-align: left; border-radius: 4px; border: 1px solid transparent; color: var(--soft); background: var(--surface); font-size: 13px; }
+.pick[aria-pressed=true] { border-color: var(--ink); color: var(--ink); background: #fff; }
+.pick:focus-visible { outline-offset: -2px; }
+.pick span:first-child { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+.pick span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
